@@ -1,0 +1,74 @@
+{
+ "lastTime": {
+  "time": "1797393606731"
+ },
+ "copyright": "All data copyright Toronto Transit Commission 2026.",
+ "vehicle": [
+  {
+   "routeTag": "52",
+   "predictable": "true",
+   "heading": "98",
+   "speedKmHr": "17",
+   "lon": "-79.6053009",
+   "id": "3632",
+   "dirTag": "52_1_52A",
+   "lat": "43.6836853",
+   "secsSinceReport": "7"
+  },
+  {
+   "routeTag": "52",
+   "predictable": "true",
+   "heading": "70",
+   "speedKmHr": "41",
+   "lon": "-79.5494536",
+   "id": "3633",
+   "dirTag": "52_0_52A",
+   "lat": "43.6964259",
+   "secsSinceReport": "7"
+  },
+  {
+   "routeTag": "38",
+   "predictable": "true",
+   "heading": "79",
+   "speedKmHr": "23",
+   "lon": "-79.2619323",
+   "id": "3650",
+   "dirTag": "38_0_38A",
+   "lat": "43.773426",
+   "secsSinceReport": "7"
+  },
+  {
+   "routeTag": "86",
+   "predictable": "true",
+   "heading": "76",
+   "speedKmHr": "0",
+   "lon": "-79.2394197",
+   "id": "3651",
+   "dirTag": "86_0_86C",
+   "lat": "43.7385191",
+   "secsSinceReport": "7"
+  },
+  {
+   "routeTag": "84",
+   "predictable": "true",
+   "heading": "72",
+   "speedKmHr": "33",
+   "lon": "-79.5085016",
+   "id": "3643",
+   "dirTag": "84_0_84A",
+   "lat": "43.7398802",
+   "secsSinceReport": "7"
+  },
+  {
+   "routeTag": "504",
+   "predictable": "true",
+   "heading": "254",
+   "speedKmHr": "20",
+   "lon": "-79.431601",
+   "id": "4507",
+   "dirTag": "504_1_504Acon",
+   "lat": "43.6416265",
+   "secsSinceReport": "7"
+  }
+ ]
+}

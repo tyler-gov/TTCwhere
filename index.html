@@ -1,0 +1,38 @@
+<!doctype html>
+<!-- Template. Edit this file, then run `npm run build` to write the published page at the top of the project. -->
+<html lang="en-CA" data-theme="day">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>TTC Where — live buses and streetcars</title>
+    <meta name="description" content="Toronto's buses and streetcars, live, with how recently each one checked in. Not an official TTC app." />
+    <meta name="theme-color" content="#d9d6cf" />
+    <link rel="preload" href="stops.json" as="fetch" crossorigin />
+    <!-- inline:head -->
+  </head>
+  <body class="stop-view">
+    <div class="banner" role="status" aria-live="polite" hidden></div>
+    <div id="map" aria-label="Map of live buses and streetcars"></div>
+
+    <div class="top">
+      <form class="search" role="search">
+        <label class="visually-hidden" for="q">Find a stop or route</label>
+        <input id="q" type="search" autocomplete="off" enterkeyhint="search" placeholder="Find a stop or route" />
+        <button class="locate" type="button" aria-label="Show stops near me" title="Show stops near me">
+        </button>
+      </form>
+      <ul class="results" role="listbox" aria-label="Search results" hidden></ul>
+    </div>
+
+    <section class="sheet" aria-live="polite">
+      <button class="grip" type="button" aria-label="Show or hide details" aria-expanded="true"></button>
+      <div class="sheet-body"></div>
+      <div class="collapsible">
+        <div class="key"></div>
+        <div class="foot"><span class="wordmark"><span class="sq" aria-hidden="true"></span>TTC Where</span><span class="attribution"></span></div>
+      </div>
+    </section>
+    <noscript>TTC Where needs JavaScript to show live vehicles.</noscript>
+    <!-- inline:app view-stop.js -->
+  </body>
+</html>

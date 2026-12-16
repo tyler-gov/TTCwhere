@@ -1,0 +1,84 @@
+{
+ "copyright": "All data copyright Toronto Transit Commission 2026.",
+ "predictions": [
+  {
+   "routeTag": "304",
+   "stopTag": "1115",
+   "routeTitle": "304-King",
+   "agencyTitle": "Toronto Transit Commission",
+   "dirTitleBecauseNoPredictions": "East - 304 King towards Broadview Station",
+   "stopTitle": "Roncesvalles Ave At Boustead Ave South Side"
+  },
+  {
+   "routeTag": "504",
+   "stopTag": "1115",
+   "routeTitle": "504-King",
+   "agencyTitle": "Toronto Transit Commission",
+   "stopTitle": "Roncesvalles Ave At Boustead Ave South Side",
+   "direction": {
+    "prediction": [
+     {
+      "seconds": "29",
+      "tripTag": "50960248",
+      "minutes": "0",
+      "isDeparture": "false",
+      "block": "504_5_50",
+      "dirTag": "504_0_504Acon",
+      "branch": "504",
+      "epochTime": "1797391555734",
+      "vehicle": "4491"
+     },
+     {
+      "affectedByLayover": "true",
+      "seconds": "448",
+      "tripTag": "50960249",
+      "minutes": "7",
+      "isDeparture": "false",
+      "block": "504_6_60",
+      "dirTag": "504_0_504Acon",
+      "branch": "504",
+      "epochTime": "1797391974069",
+      "vehicle": "4533"
+     },
+     {
+      "affectedByLayover": "true",
+      "seconds": "1048",
+      "tripTag": "50960250",
+      "minutes": "17",
+      "isDeparture": "false",
+      "block": "504_7_70",
+      "dirTag": "504_0_504Acon",
+      "branch": "504",
+      "epochTime": "1797392574069",
+      "vehicle": "4502"
+     },
+     {
+      "affectedByLayover": "true",
+      "seconds": "1648",
+      "tripTag": "50960251",
+      "minutes": "27",
+      "isDeparture": "false",
+      "block": "504_19_82",
+      "dirTag": "504_0_504Acon",
+      "branch": "504",
+      "epochTime": "1797393174069",
+      "vehicle": "4520"
+     },
+     {
+      "affectedByLayover": "true",
+      "seconds": "2248",
+      "tripTag": "50960252",
+      "minutes": "37",
+      "isDeparture": "false",
+      "block": "504_9_90",
+      "dirTag": "504_0_504Acon",
+      "branch": "504",
+      "epochTime": "1797393774069",
+      "vehicle": "4441"
+     }
+    ],
+    "title": "East - 504 King towards Broadview Station"
+   }
+  }
+ ]
+}

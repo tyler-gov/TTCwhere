@@ -1,0 +1,59 @@
+# Publishes the app to GitHub Pages on every push to main.
+# One-time setup: repository Settings → Pages → Build and deployment → Source: "GitHub Actions".
+#
+# The published site is four files at the top of the repository: index.html, wall.html,
+# stops.json and routes.json. If the source folders are in the repository too, this first runs
+# the unit tests and rebuilds the two pages from source, and nothing is published if a test fails.
+name: Publish to GitHub Pages
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - name: Test and rebuild the pages (when the source is in the repository)
+        run: |
+          if [ -d src ] && [ -d test ] && [ -f package-lock.json ]; then
+            npm ci
+            npm test
+            npm run build
+          else
+            echo "Source folders not found: publishing index.html and wall.html as committed."
+          fi
+      - name: Collect the four site files
+        run: |
+          mkdir _site
+          cp index.html wall.html stops.json routes.json _site/
+          touch _site/.nojekyll
+      - uses: actions/configure-pages@v6
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: _site
+          include-hidden-files: true
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v5

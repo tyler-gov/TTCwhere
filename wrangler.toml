@@ -1,0 +1,9 @@
+# Optional relay for TTC Where. Deploy from this folder with: npx wrangler deploy
+name = "ttc-where-relay"
+main = "worker.js"
+compatibility_date = "2026-12-01"
+
+# The Workers Cache API (10 s sharing + the 30-minute saved copy) only works on a custom
+# domain, not on *.workers.dev. Point a hostname you control at the relay:
+# routes = [{ pattern = "relay.example.ca", custom_domain = true }]
+# Then set FEED_BASE in src/config.js to "https://relay.example.ca/publicJSONFeed".

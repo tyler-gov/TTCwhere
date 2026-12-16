@@ -1,0 +1,642 @@
+/* TTC Where — "Last Seen".
+   Toronto concrete and streetcar signal red. The city is drawn only from its own transit
+   lines; every vehicle is a square that empties as its last report gets older.
+   Two hues carry meaning: red = streetcar, ink = bus. No gradients, glows, grain or glass. */
+
+@font-face {
+  font-family: "Atkinson Next";
+  src: url("vendor/fonts/atkinson-hyperlegible-next-latin-400-normal.woff2") format("woff2");
+  font-weight: 400;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Atkinson Next";
+  src: url("vendor/fonts/atkinson-hyperlegible-next-latin-700-normal.woff2") format("woff2");
+  font-weight: 700;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Atkinson Next";
+  src: url("vendor/fonts/atkinson-hyperlegible-next-latin-800-normal.woff2") format("woff2");
+  font-weight: 800;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Atkinson Mono";
+  src: url("vendor/fonts/atkinson-hyperlegible-mono-latin-400-normal.woff2") format("woff2");
+  font-weight: 400;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Atkinson Mono";
+  src: url("vendor/fonts/atkinson-hyperlegible-mono-latin-700-normal.woff2") format("woff2");
+  font-weight: 700;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Atkinson Mono";
+  src: url("vendor/fonts/atkinson-hyperlegible-mono-latin-800-normal.woff2") format("woff2");
+  font-weight: 800;
+  font-display: swap;
+}
+
+:root,
+[data-theme="day"] {
+  --ground: #d9d6cf; /* concrete */
+  --hairline: #a7a197;
+  --ink: #1c1b19;
+  --red: #c62a1f; /* streetcar */
+  --quiet: #5e5a53; /* secondary text, 5.0:1 on ground */
+  --rule: #1c1b19;
+  color-scheme: light;
+}
+[data-theme="night"] {
+  --ground: #181715; /* wet asphalt */
+  --hairline: #3a3733;
+  --ink: #ece7de;
+  --red: #ff5341;
+  --quiet: #a39d93;
+  --rule: #ece7de;
+  color-scheme: dark;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+html,
+body {
+  margin: 0;
+  height: 100%;
+  background: var(--ground);
+  color: var(--ink);
+  font-family: "Atkinson Next", system-ui, sans-serif;
+  font-size: 16px;
+  line-height: 1.35;
+  -webkit-text-size-adjust: 100%;
+  -webkit-font-smoothing: antialiased;
+}
+button,
+input {
+  font: inherit;
+  color: inherit;
+}
+.mono {
+  font-family: "Atkinson Mono", ui-monospace, monospace;
+  font-variant-numeric: tabular-nums;
+}
+.visually-hidden {
+  position: absolute !important;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: 2px;
+}
+
+/* ---------- Map ---------- */
+#map {
+  position: fixed;
+  inset: 0;
+  background: var(--ground);
+  transition: opacity 300ms ease;
+}
+#map.fading {
+  opacity: 0;
+}
+.leaflet-container {
+  background: var(--ground);
+  font: inherit;
+  outline: none;
+}
+canvas.vehicles {
+  position: absolute;
+  inset: 0;
+  z-index: 450;
+  pointer-events: none;
+  transition: opacity 120ms linear;
+}
+canvas.vehicles.zooming {
+  opacity: 0;
+}
+
+/* ---------- The square: the one glyph of this identity ---------- */
+.sq {
+  display: inline-block;
+  width: var(--s, 14px);
+  height: var(--s, 14px);
+  flex: none;
+  border: 1.5px solid currentColor;
+  background: linear-gradient(to top, currentColor var(--f, 100%), transparent var(--f, 100%));
+  vertical-align: middle;
+}
+.sq.dashed {
+  border-style: dashed;
+  background: none;
+}
+.sq.streetcar {
+  color: var(--red);
+}
+
+/* ---------- Icons (24-unit grid, drawn in src/ui.js) ---------- */
+.glyph {
+  display: block;
+  width: var(--g, 24px);
+  height: var(--g, 24px);
+  flex: none;
+  color: var(--ink);
+  overflow: visible;
+}
+.glyph.streetcar {
+  color: var(--red);
+}
+.glyph.estimate {
+  color: var(--quiet);
+}
+
+/* ---------- Banner (feed state) ---------- */
+.banner {
+  position: fixed;
+  left: 0;
+  right: 0;
+  top: 0;
+  z-index: 1000;
+  padding: 10px 16px;
+  background: var(--ink);
+  color: var(--ground);
+  font-weight: 700;
+  text-align: center;
+  border-bottom: 2px dashed var(--ground);
+}
+.banner[hidden] {
+  display: none;
+}
+
+/* ================= STOP VIEW (phone) ================= */
+.stop-view .top {
+  position: fixed;
+  z-index: 900;
+  top: 0;
+  left: 0;
+  right: 0;
+  padding: max(10px, env(safe-area-inset-top)) 12px 0;
+  pointer-events: none;
+}
+.stop-view .banner:not([hidden]) ~ .top {
+  top: 44px;
+}
+.search {
+  display: flex;
+  gap: 0;
+  pointer-events: auto;
+  background: var(--ground);
+  border: 2px solid var(--rule);
+}
+.search input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  padding: 11px 12px;
+  font-size: 17px;
+  outline: none;
+}
+.search input::placeholder {
+  color: var(--quiet);
+}
+.search button.locate {
+  width: 48px;
+  border: 0;
+  border-left: 2px solid var(--rule);
+  background: transparent;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+}
+.locate .glyph {
+  --g: 24px;
+}
+.search button.locate:hover .glyph,
+.search button.locate:focus-visible .glyph {
+  color: var(--red);
+}
+.results {
+  pointer-events: auto;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  background: var(--ground);
+  border: 2px solid var(--rule);
+  border-top: 0;
+  max-height: 55vh;
+  overflow: auto;
+}
+.results[hidden] {
+  display: none;
+}
+.results li button {
+  display: grid;
+  grid-template-columns: 3.2rem 1fr;
+  align-items: baseline;
+  width: 100%;
+  text-align: left;
+  border: 0;
+  border-top: 1px solid var(--hairline);
+  background: transparent;
+  padding: 11px 12px;
+  cursor: pointer;
+}
+.results li:first-child button {
+  border-top: 0;
+}
+.results .kind {
+  font-size: 13px;
+  color: var(--quiet);
+}
+.results .meta {
+  grid-column: 2;
+  font-size: 14px;
+  color: var(--quiet);
+}
+.results li button:hover,
+.results li button:focus-visible {
+  background: color-mix(in srgb, var(--hairline) 35%, transparent);
+}
+.results .empty {
+  padding: 11px 12px;
+  color: var(--quiet);
+}
+
+.sheet {
+  position: fixed;
+  z-index: 800;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  max-height: 52vh; /* leaves most of the map, and the squares near the stop, in view */
+  overflow: auto;
+  background: var(--ground);
+  border-top: 3px solid var(--rule);
+  padding: 0 16px max(14px, env(safe-area-inset-bottom));
+  overscroll-behavior: contain;
+}
+.sheet.collapsed .collapsible {
+  display: none;
+}
+.grip {
+  display: block;
+  width: 100%;
+  height: 22px;
+  border: 0;
+  background: none;
+  cursor: pointer;
+  position: relative;
+}
+.grip::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 9px;
+  width: 36px;
+  height: 3px;
+  margin-left: -18px;
+  background: var(--hairline);
+}
+.stop-name {
+  margin: 0;
+  font-size: 23px;
+  font-weight: 800;
+  line-height: 1.15;
+  letter-spacing: -0.01em;
+}
+.stop-meta {
+  margin: 3px 0 0;
+  color: var(--quiet);
+  font-size: 14px;
+}
+.nearby {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+  font-size: 14px;
+}
+.nearby button {
+  border: 0;
+  background: none;
+  padding: 4px 0;
+  text-decoration: underline;
+  text-decoration-color: var(--hairline);
+  text-underline-offset: 3px;
+  cursor: pointer;
+  color: var(--quiet);
+}
+.nearby button[aria-current="true"] {
+  color: var(--ink);
+  text-decoration-color: var(--ink);
+  font-weight: 700;
+}
+.rows {
+  list-style: none;
+  margin: 10px 0 0;
+  padding: 0;
+}
+.row {
+  display: grid;
+  grid-template-columns: 4.4rem 30px 1fr;
+  gap: 0 10px;
+  align-items: center;
+  padding: 10px 0;
+  border-top: 1px solid var(--hairline);
+}
+.row:first-child {
+  border-top: 2px solid var(--rule);
+}
+.row .min {
+  font-family: "Atkinson Mono", ui-monospace, monospace;
+  font-variant-numeric: tabular-nums;
+  font-weight: 800;
+  font-size: 34px;
+  line-height: 1;
+  letter-spacing: -0.03em;
+}
+.row .min small {
+  font-family: "Atkinson Next", system-ui, sans-serif;
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0;
+  margin-left: 2px;
+}
+.row .min.approx {
+  color: var(--quiet);
+}
+.row .glyph {
+  --g: 28px;
+  justify-self: center;
+}
+.row .what {
+  font-weight: 700;
+  font-size: 17px;
+}
+.row .line {
+  font-size: 14px;
+  color: var(--quiet);
+}
+.row.none .min {
+  font-size: 20px;
+  color: var(--quiet);
+}
+.message {
+  margin: 12px 0 4px;
+  padding: 12px 0;
+  border-top: 2px solid var(--rule);
+  font-weight: 700;
+}
+.vehicle-detail .what {
+  font-size: 23px;
+  font-weight: 800;
+  line-height: 1.15;
+  margin: 0;
+}
+.vehicle-detail .line {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  margin-top: 6px;
+  font-size: 16px;
+}
+.vehicle-detail .glyph {
+  --g: 30px;
+}
+.link-button {
+  margin-top: 12px;
+  border: 0;
+  background: none;
+  padding: 6px 0;
+  font-weight: 700;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+.key {
+  margin-top: 14px;
+  padding-top: 10px;
+  border-top: 1px solid var(--hairline);
+  font-size: 13px;
+  color: var(--quiet);
+}
+.key ul {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  margin: 4px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.key li {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+}
+.key .glyph {
+  --g: 18px;
+}
+.key .glyph.bus {
+  color: var(--ink);
+}
+.key ul + .title {
+  display: block;
+  margin-top: 8px;
+}
+.key .title {
+  font-weight: 700;
+  color: var(--ink);
+}
+.foot {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 10px;
+  font-size: 12px;
+  color: var(--quiet);
+}
+.wordmark {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 800;
+  color: var(--ink);
+}
+.wordmark .sq {
+  --s: 10px;
+  --f: 50%;
+  color: var(--red);
+}
+
+/* ================= WALL VIEW ================= */
+.wall-view {
+  cursor: none;
+  overflow: hidden;
+}
+.wall-view #map {
+  bottom: var(--ribbon);
+  transform-origin: 50% 50%;
+}
+.wall-view .map-frame {
+  position: fixed;
+  inset: 0 0 var(--ribbon) 0;
+  overflow: hidden;
+}
+.wall-view {
+  --ribbon: clamp(96px, 13vh, 180px);
+}
+.ribbon {
+  position: fixed;
+  z-index: 900;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: var(--ribbon);
+  display: grid;
+  grid-template-columns: auto auto auto auto 1fr;
+  align-items: center;
+  gap: 0 clamp(20px, 3vw, 56px);
+  padding: 0 clamp(20px, 3vw, 56px);
+  border-top: 3px solid var(--rule);
+  background: var(--ground);
+  font-size: clamp(16px, 1.6vw, 30px);
+}
+.ribbon .clock {
+  font-family: "Atkinson Mono", ui-monospace, monospace;
+  font-variant-numeric: tabular-nums;
+  font-weight: 800;
+  font-size: clamp(44px, 6.2vh, 104px);
+  letter-spacing: -0.04em;
+  line-height: 1;
+}
+.ribbon .stat b {
+  font-family: "Atkinson Mono", ui-monospace, monospace;
+  font-variant-numeric: tabular-nums;
+  font-weight: 800;
+}
+.ribbon .right {
+  justify-self: end;
+  text-align: right;
+  display: grid;
+  gap: 6px;
+  font-size: 0.62em;
+  color: var(--quiet);
+}
+.ribbon .right .key {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  font-size: inherit;
+}
+.ribbon .right .key ul {
+  justify-content: flex-end;
+}
+.ribbon .right .key .glyph {
+  --g: 1.2em;
+}
+.ribbon .right .key ul {
+  flex-wrap: nowrap;
+}
+.ribbon .right .key li {
+  white-space: nowrap;
+}
+.ribbon .right .key .title:first-child {
+  display: none;
+}
+.ribbon .right .key ul + .title {
+  margin-top: 0.3em;
+}
+.wall-view .banner {
+  font-size: clamp(18px, 2vw, 34px);
+  padding: 0.6em 1em;
+}
+.wall-title {
+  position: fixed;
+  z-index: 900;
+  top: clamp(16px, 2.5vh, 40px);
+  left: clamp(20px, 3vw, 56px);
+  font-size: clamp(18px, 1.8vw, 34px);
+  pointer-events: none;
+}
+.wall-title .wordmark .sq {
+  --s: 0.7em;
+}
+.wall-title .concept {
+  display: block;
+  margin-top: 4px;
+  font-size: 0.62em;
+  color: var(--quiet);
+  max-width: 22em;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #map {
+    transition: none;
+  }
+}
+@media (min-width: 720px) {
+  .stop-view .top {
+    right: auto;
+    width: 400px;
+  }
+  .stop-view .sheet {
+    right: auto;
+    width: 400px;
+    left: 12px;
+    bottom: 12px;
+    max-height: calc(100vh - 100px);
+    border: 2px solid var(--rule);
+    border-top-width: 3px;
+  }
+}
+
+/* Shown only when the page itself fails to load properly (a missing file, a script error). */
+.load-error {
+  position: fixed;
+  z-index: 2000;
+  left: 12px;
+  right: 12px;
+  top: 12px;
+  margin: 0 auto;
+  max-width: 560px;
+  padding: 14px 16px;
+  background: var(--ink, #1c1b19);
+  color: var(--ground, #d9d6cf);
+  font: 600 16px/1.4 "Atkinson Hyperlegible Next", system-ui, sans-serif;
+  border-left: 6px solid var(--red, #c62a1f);
+}
+
+/* Portrait wall screens: the key gets its own row under the clock and counts. */
+@media (max-aspect-ratio: 1/1) {
+  .wall-view {
+    --ribbon: clamp(150px, 14vh, 320px);
+  }
+  .ribbon {
+    grid-template-columns: auto auto auto auto;
+    justify-content: start;
+    padding-top: 0.5em;
+    padding-bottom: 0.6em;
+    font-size: clamp(16px, 2.4vw, 30px);
+  }
+  .ribbon .right {
+    grid-column: 1 / -1;
+    justify-self: start;
+    text-align: left;
+    margin-top: 0.4em;
+  }
+  .ribbon .right .key ul {
+    justify-content: flex-start;
+  }
+}
