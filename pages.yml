@@ -1,8 +1,10 @@
 # Publishes the app to GitHub Pages on every push to main.
 # One-time setup: repository Settings → Pages → Build and deployment → Source: "GitHub Actions".
 #
-# The published site is four files at the top of the repository: index.html, wall.html,
-# stops.json and routes.json. If the source folders are in the repository too, this first runs
+# The published site is six files at the top of the repository: index.html, wall.html,
+# stops.json, routes.json, street-map.js and street-map-worker.js, plus settings.json if you've
+# added a Google key for the street map.
+# If the source folders are in the repository too, this first runs
 # the unit tests and rebuilds the two pages from source, and nothing is published if a test fails.
 name: Publish to GitHub Pages
 
@@ -37,10 +39,16 @@ jobs:
           else
             echo "Source folders not found: publishing index.html and wall.html as committed."
           fi
-      - name: Collect the four site files
+      - name: Collect the six site files
         run: |
           mkdir _site
           cp index.html wall.html stops.json routes.json _site/
+          # The OpenStreetMap street map. Without these the app shows the route-line map instead.
+          for f in street-map.js street-map-worker.js; do
+            if [ -f "$f" ]; then cp "$f" _site/; else echo "::warning::$f is missing: no street map"; fi
+          done
+          # The Google key for the street map, if you added one (see the README).
+          if [ -f settings.json ]; then cp settings.json _site/; fi
           touch _site/.nojekyll
       - uses: actions/configure-pages@v6
       - uses: actions/upload-pages-artifact@v5

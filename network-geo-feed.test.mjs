@@ -3,7 +3,8 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { Network } from "../src/network.js";
 import { distanceM, nearestWithin, sunTimes, themeAt } from "../src/geo.js";
-import { nextPollDelay, backoff, feedUrl } from "../src/feed.js";
+import { nextPollDelay, backoff, feedUrl, VehiclePoller } from "../src/feed.js";
+import { Store } from "../src/store.js";
 import { feedBase, FEED_BASE } from "../src/config.js";
 import { seenPhrase, routeName, destination, copy } from "../src/copy.js";
 import { fill, isStale } from "../src/age.js";
@@ -87,6 +88,53 @@ test("polling: lock to the 30 s batch; repeats retry soon; failures back off 10/
   assert.equal(nextPollDelay({ outcome: "repeat", now, repeats: 1 }), 3_000);
   assert.equal(nextPollDelay({ outcome: "repeat", now, repeats: 6 }), 10_000);
   assert.deepEqual([1, 2, 3, 4, 5].map(backoff), [10_000, 20_000, 40_000, 60_000, 60_000]);
+});
+
+test("polling: an early piece of a split round gets a follow-up look in 2.5 s, at most twice", () => {
+  const now = 1_000_000;
+  const base = { outcome: "new", now, batchAt: now - 2_000 };
+  assert.equal(nextPollDelay({ ...base, share: 0.4 }), 2_500);
+  assert.equal(nextPollDelay({ ...base, share: 0.4, followUps: 1 }), 2_500);
+  assert.equal(nextPollDelay({ ...base, share: 0.4, followUps: 2 }), 29_500); // cap reached
+  assert.equal(nextPollDelay({ ...base, share: 0.98 }), 29_500); // a full round
+  // A follow-up that finds nothing more: the round is complete, wait for the next one.
+  assert.equal(nextPollDelay({ outcome: "repeat", now, batchAt: now - 4_500, repeats: 1, wasFollowUp: true }), 27_000);
+});
+
+test("poller: a split round is completed by one follow-up, then it waits for the next round", async () => {
+  // Ten vehicles. Fetch times and secsSinceReport as the live feed gives them.
+  const fleet = (secsOf, lat) => Array.from({ length: 10 }, (_, i) => ({
+    id: String(i), route: "504", dir: "504_0", lat: lat(i), lon: -79.4, heading: 0, kmh: 0, mode: "bus", secs: secsOf(i),
+  }));
+  const T = 1_800_000_000_000;
+  const responses = [
+    { at: T, lastTime: 1, vehicles: fleet(() => 1, () => 43.65) }, // first load
+    // Next round, early piece: vehicles 0–3 report anew; 4–9 still show last round's report.
+    { at: T + 30_000, lastTime: 2, vehicles: fleet((i) => (i < 4 ? 1 : 31), (i) => (i < 4 ? 43.66 : 43.65)) },
+    // 2.5 s later: the rest of that round.
+    { at: T + 32_500, lastTime: 3, vehicles: fleet((i) => (i < 4 ? 3.5 : 1), () => 43.66) },
+  ];
+  const delays = [];
+  const realSetTimeout = globalThis.setTimeout, realNow = Date.now;
+  let clock = T;
+  globalThis.setTimeout = (fn, ms) => { delays.push(ms); return 0; };
+  Date.now = () => clock;
+  try {
+    const p = new VehiclePoller(new Store(), {
+      fetchImpl: async () => { const r = responses.shift(); clock = r.at; return { lastTime: r.lastTime, vehicles: r.vehicles, extraAgeMs: 0 }; },
+      doc: undefined,
+    });
+    p.running = true;
+    await p.poll(); // first load: full round
+    await p.poll(); // early piece: 4 of 10 moved on
+    await p.poll(); // follow-up: the other 6, so the round is complete
+  } finally {
+    globalThis.setTimeout = realSetTimeout;
+    Date.now = realNow;
+  }
+  assert.ok(delays[0] > 20_000, `first load waits for the next round, got ${delays[0]}`);
+  assert.equal(delays[1], 2_500);
+  assert.ok(delays[2] > 20_000, `a completed round waits for the next one, got ${delays[2]}`);
 });
 
 test("feed URL and the localhost-only feed override", () => {

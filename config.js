@@ -19,6 +19,12 @@ export const ROUTES_URL = pageBase ? new URL("routes.json", pageBase).href : new
 export const BATCH_MS = 30_000;
 export const BATCH_SLACK_MS = 1_500; // poll this long after the batch is due
 export const REPEAT_RETRY_MS = 3_000; // batch is late: look again soon
+// The feed publishes each 30 s round in 1 to 4 pieces over about 1.5 s. If a fetch brought new
+// reports for under 85% of the vehicles already on the map, it caught an early piece: fetch again
+// shortly so the rest move now instead of 30 s later. Full rounds measure about 98%, split ones 40–57%.
+export const SPLIT_SHARE = 0.85;
+export const SETTLE_MS = 2_500;
+export const MAX_FOLLOW_UPS = 2; // per round
 export const FAILURE_BASE_MS = 10_000; // then 20, 40, 60 s
 export const BACKOFF_CAP_MS = 60_000;
 export const PREDICTIONS_POLL_MS = 20_000;

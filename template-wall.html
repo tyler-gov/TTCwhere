@@ -1,0 +1,27 @@
+<!doctype html>
+<!-- Template. Edit this file, then run `npm run build` to write the published page at the top of the project. -->
+<html lang="en-CA" data-theme="night">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>TTC Where — wall</title>
+    <link rel="preload" href="stops.json" as="fetch" crossorigin />
+    <!-- inline:head -->
+  </head>
+  <body class="wall-view">
+    <div class="banner" role="status" aria-live="polite" hidden></div>
+    <div class="map-frame"><div id="map" aria-label="Map of every live bus and streetcar in Toronto"></div></div>
+    <div class="wall-title">
+      <span class="wordmark"><span class="sq" aria-hidden="true"></span>TTC Where</span>
+      <span class="concept"></span>
+    </div>
+    <footer class="ribbon">
+      <div class="clock" aria-label="Time"></div>
+      <div class="stat count"></div>
+      <div class="stat fresh"></div>
+      <div class="stat updated"></div>
+      <div class="right"><div class="key"></div><div class="attribution"></div><div class="design-credit"></div></div>
+    </footer>
+    <!-- inline:app view-wall.js -->
+  </body>
+</html>

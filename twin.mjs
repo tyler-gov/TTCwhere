@@ -6,6 +6,7 @@ import http from "node:http";
 import { readFile } from "node:fs/promises";
 import { extname, join, normalize } from "node:path";
 import { fileURLToPath } from "node:url";
+import { deflateSync } from "node:zlib";
 
 const ROOT = fileURLToPath(new URL("../../", import.meta.url));
 const TYPES = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".json": "application/json", ".svg": "image/svg+xml", ".woff2": "font/woff2", ".png": "image/png" };
@@ -26,6 +27,14 @@ export async function startTwin() {
     ],
     predictions: [{ vehicle: "4491", seconds: 150 }, { vehicle: "", seconds: 700, layover: true }],
     requests: 0,
+    // Stand-in for Google's Map Tiles API: "off" (no settings.json), "ok", "refuse" (bad key)
+    // or "broken" (sessions start, but every tile fails).
+    tiles: "off",
+    google: { sessions: [], tiles: 0, viewports: 0 },
+    // Stand-in for OpenFreeMap: "ok" (empty vector tiles), "off" (unreachable) or "noscript"
+    // (the street-map script is missing from the site).
+    osm: "ok",
+    osmHits: { tilejson: 0, tiles: 0 },
   };
 
   function vehicleBody() {
@@ -83,6 +92,48 @@ export async function startTwin() {
       res.writeHead(200, headers).end(JSON.stringify(body));
       return;
     }
+    // Google Map Tiles stand-in, and the settings.json that turns it on.
+    if (url.pathname === "/settings.json") {
+      if (state.tiles === "off") return res.writeHead(404).end();
+      return res.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify({ googleMapsKey: "TEST-key-0123456789abcdefghijk" }));
+    }
+    if (url.pathname === "/v1/createSession") {
+      let body = "";
+      for await (const chunk of req) body += chunk;
+      if (state.tiles === "refuse" || url.searchParams.get("key") !== "TEST-key-0123456789abcdefghijk") {
+        return res.writeHead(403, { "Content-Type": "application/json" }).end('{"error":{"code":403}}');
+      }
+      state.google.sessions.push(JSON.parse(body));
+      const n = state.google.sessions.length;
+      return res
+        .writeHead(200, { "Content-Type": "application/json" })
+        .end(JSON.stringify({ session: `test-session-${n}`, expiry: String(Math.floor(Date.now() / 1000) + 14 * 86400), tileWidth: 256, tileHeight: 256, imageFormat: "png" }));
+    }
+    if (url.pathname.startsWith("/v1/2dtiles/")) {
+      state.google.tiles += 1;
+      if (!url.searchParams.get("session")?.startsWith("test-session-")) return res.writeHead(400).end();
+      if (state.tiles === "broken") return res.writeHead(500).end();
+      return res.writeHead(200, { "Content-Type": "image/png", "Cache-Control": "max-age=3600" }).end(TILE_PNG);
+    }
+    if (url.pathname === "/tile/v1/viewport") {
+      state.google.viewports += 1;
+      return res.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify({ copyright: "Map data ©2026 Google", maxZoomRects: [] }));
+    }
+    // OpenFreeMap stand-in: a TileJSON whose tiles are all empty, so the street map loads (with
+    // nothing on it) and nothing leaves the test machine.
+    if (url.pathname === "/osm/planet") {
+      state.osmHits.tilejson += 1;
+      if (state.osm === "off") return res.writeHead(503, { "Access-Control-Allow-Origin": "*" }).end();
+      const tiles = [`http://${req.headers.host}/osm/tiles/{z}/{x}/{y}.pbf`];
+      return res
+        .writeHead(200, { "Content-Type": "application/json", "Access-Control-Allow-Origin": "*" })
+        .end(JSON.stringify({ tilejson: "3.0.0", tiles, minzoom: 0, maxzoom: 14, bounds: [-180, -85, 180, 85] }));
+    }
+    if (url.pathname.startsWith("/osm/tiles/")) {
+      state.osmHits.tiles += 1;
+      return res.writeHead(204, { "Access-Control-Allow-Origin": "*" }).end();
+    }
+    if (url.pathname === "/street-map.js" && state.osm === "noscript") return res.writeHead(404).end();
     // Static files, plus a stops.json that includes the test stop.
     let path = decodeURIComponent(url.pathname);
     if (path === "/") path = "/index.html";
@@ -115,3 +166,50 @@ export async function startTwin() {
     close: () => new Promise((r) => server.close(r)),
   };
 }
+
+// A 256 px stand-in tile: plain built-up paper with a darker edge, so tests and screenshots can
+// see where tiles land. (Real tiles come from Google with street names.)
+const TILE_PNG = (() => {
+  const size = 256;
+  const raw = Buffer.alloc((size * 3 + 1) * size);
+  for (let y = 0; y < size; y++) {
+    raw[y * (size * 3 + 1)] = 0;
+    for (let x = 0; x < size; x++) {
+      const edge = x === 0 || y === 0;
+      const [r, g, b] = edge ? [205, 191, 166] : [233, 225, 208];
+      const i = y * (size * 3 + 1) + 1 + x * 3;
+      raw[i] = r;
+      raw[i + 1] = g;
+      raw[i + 2] = b;
+    }
+  }
+  const crcTable = Array.from({ length: 256 }, (_, n) => {
+    let c = n;
+    for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    return c >>> 0;
+  });
+  const crc = (buf) => {
+    let c = 0xffffffff;
+    for (const byte of buf) c = crcTable[(c ^ byte) & 0xff] ^ (c >>> 8);
+    return (c ^ 0xffffffff) >>> 0;
+  };
+  const chunk = (type, data) => {
+    const len = Buffer.alloc(4);
+    len.writeUInt32BE(data.length);
+    const td = Buffer.concat([Buffer.from(type), data]);
+    const c = Buffer.alloc(4);
+    c.writeUInt32BE(crc(td));
+    return Buffer.concat([len, td, c]);
+  };
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(size, 0);
+  ihdr.writeUInt32BE(size, 4);
+  ihdr[8] = 8; // bit depth
+  ihdr[9] = 2; // RGB
+  return Buffer.concat([
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    chunk("IHDR", ihdr),
+    chunk("IDAT", deflateSync(raw)),
+    chunk("IEND", Buffer.alloc(0)),
+  ]);
+})();

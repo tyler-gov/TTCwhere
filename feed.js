@@ -1,6 +1,7 @@
 // Talks to the feed: builds URLs, fetches with a timeout, parses, and schedules polls.
 import {
   AGENCY, REQUEST_TIMEOUT_MS, BACKOFF_CAP_MS, BATCH_MS, BATCH_SLACK_MS, REPEAT_RETRY_MS, FAILURE_BASE_MS, feedBase,
+  SPLIT_SHARE, SETTLE_MS, MAX_FOLLOW_UPS,
 } from "./config.js";
 import { FeedError, parseVehicles, parsePredictions } from "./parse.js";
 
@@ -43,15 +44,23 @@ export function backoff(failures) {
   return Math.min(BACKOFF_CAP_MS, FAILURE_BASE_MS * 2 ** Math.max(0, failures - 1));
 }
 
+/** True when a new batch looks like the early piece of a split round and another look is allowed. */
+export function needsFollowUp({ outcome, share = 1, followUps = 0 }) {
+  return outcome === "new" && share < SPLIT_SHARE && followUps < MAX_FOLLOW_UPS;
+}
+
 /**
  * When to poll next.
+ * - New batch that is only part of a round: look again in 2.5 s (at most twice a round).
  * - New batch: just after the next one is due (batch time + 30 s + 1.5 s slack).
- * - Repeat (the batch is late): look again in 3 s, slowing to 10 s after a few tries.
+ * - Repeat (the batch is late): look again in 3 s, slowing to 10 s after a few tries. A follow-up
+ *   that finds nothing more means the round is complete, so it waits for the next one instead.
  * - Failure: back off 10 → 20 → 40 → 60 s.
  */
-export function nextPollDelay({ outcome, now, batchAt, failures, repeats }) {
+export function nextPollDelay({ outcome, now, batchAt, failures, repeats, share = 1, followUps = 0, wasFollowUp = false }) {
   if (outcome === "failed") return backoff(failures);
-  if (outcome === "repeat") return repeats > 4 ? FAILURE_BASE_MS : REPEAT_RETRY_MS;
+  if (needsFollowUp({ outcome, share, followUps })) return SETTLE_MS;
+  if (outcome === "repeat" && !wasFollowUp) return repeats > 4 ? FAILURE_BASE_MS : REPEAT_RETRY_MS;
   const due = batchAt + BATCH_MS + BATCH_SLACK_MS - now;
   return Math.max(REPEAT_RETRY_MS, Math.min(BATCH_MS + BATCH_SLACK_MS, due));
 }
@@ -67,6 +76,9 @@ export class VehiclePoller {
     this.running = false;
     this.inFlight = false;
     this.repeats = 0;
+    this.followUps = 0; // extra looks taken in the current round
+    this.roundShare = 1; // share of on-map vehicles moved on to this round's reports so far
+    this.nextIsFollowUp = false;
     this.onVisibility = () => {
       if (this.doc.visibilityState === "hidden") {
         clearTimeout(this.timer);
@@ -102,16 +114,27 @@ export class VehiclePoller {
       this.inFlight = false;
       if (resume) this.store.releaseChecks();
     }
-    this.repeats = outcome === "repeat" ? this.repeats + 1 : 0;
-    if (this.running && this.doc?.visibilityState !== "hidden") {
-      const delay = nextPollDelay({
-        outcome,
-        now: Date.now(),
-        batchAt: this.store.batchAt,
-        failures: this.store.failures,
-        repeats: this.repeats,
-      });
-      this.timer = setTimeout(() => this.poll(), delay);
+    const wasFollowUp = this.nextIsFollowUp;
+    if (!wasFollowUp) {
+      this.followUps = 0; // a scheduled poll starts a new round
+      this.roundShare = 0;
     }
+    if (!(wasFollowUp && outcome === "repeat")) this.repeats = outcome === "repeat" ? this.repeats + 1 : 0;
+    // Pieces of one round add up: 40% then 58% is a complete round, not two partial ones.
+    if (outcome === "new") this.roundShare += this.store.lastShare ?? 1;
+    const share = outcome === "new" ? this.roundShare : 1;
+    const delay = nextPollDelay({
+      outcome,
+      now: Date.now(),
+      batchAt: this.store.batchAt,
+      failures: this.store.failures,
+      repeats: this.repeats,
+      share,
+      followUps: this.followUps,
+      wasFollowUp,
+    });
+    this.nextIsFollowUp = needsFollowUp({ outcome, share, followUps: this.followUps });
+    if (this.nextIsFollowUp) this.followUps += 1;
+    if (this.running && this.doc?.visibilityState !== "hidden") this.timer = setTimeout(() => this.poll(), delay);
   }
 }

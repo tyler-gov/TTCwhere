@@ -16,7 +16,12 @@
 // not the app. Frame gaps are printed for reference only. Check real frame rates on the actual
 // wall screen and a mid-range phone before launch.
 //
-// Options: --vehicles 1600  --cpu 4  --runs 4  --only wall|phone  --json
+// The budget is checked with the street map off (the route-line map), so it measures the app's own
+// work. --street-map runs the same with the real OpenStreetMap street map (needs the internet), for
+// reference only: MapLibre draws with WebGL, which this GPU-less browser runs in software and
+// counts as script time, so its numbers here are far above a phone's.
+//
+// Options: --vehicles 1600  --cpu 4  --runs 4  --only wall|phone  --street-map  --json
 import { createRequire } from "node:module";
 import { readFile } from "node:fs/promises";
 import { startTwin } from "../test/e2e/twin.mjs";
@@ -32,6 +37,7 @@ const N = Number(opt("vehicles", 1600));
 const CPU = Number(opt("cpu", 4));
 const RUNS = Number(opt("runs", 4));
 const ONLY = opt("only", null);
+const STREET_MAP = process.argv.includes("--street-map");
 const BUDGET = { median: 10, p95: 16 };
 
 // A fleet spread over the real network: each vehicle on a real stop, ages mostly under 35 s with
@@ -79,7 +85,8 @@ async function measure(browser, twin, view) {
   const t0 = Date.now();
   // Phone: a busy downtown view (zoom 14) so a lot of the fleet is on screen.
   const path = phone ? "index.html" : "wall.html";
-  await page.goto(`${twin.base}/${path}?feed=${encodeURIComponent(twin.feed)}&theme=night`);
+  const streets = STREET_MAP ? "" : `&osm=${encodeURIComponent(`${twin.base}/osm`)}`;
+  await page.goto(`${twin.base}/${path}?feed=${encodeURIComponent(twin.feed)}&theme=night${streets}`);
   await page.waitForFunction((n) => globalThis.__ttc?.store.vehicles.size >= n * 0.95, N, { timeout: 120_000 });
   const firstLoad = Date.now() - t0;
   await cdp.send("Network.emulateNetworkConditions", { offline: false, latency: 0, downloadThroughput: -1, uploadThroughput: -1 });
@@ -148,7 +155,7 @@ async function measure(browser, twin, view) {
 }
 
 const twin = await startTwin();
-twin.set({ vehicles: fleet });
+twin.set({ vehicles: fleet, osm: "off" });
 const proxy = process.env.HTTPS_PROXY ? { server: process.env.HTTPS_PROXY, bypass: "127.0.0.1,localhost" } : undefined;
 const browser = await chromium.launch({ proxy });
 const results = [];
@@ -160,17 +167,18 @@ try {
 }
 
 const ok = (x) => !x || (x.workMs.median <= BUDGET.median && x.workMs.max <= BUDGET.p95);
-const pass = results.every((r) => ok(r.slide) && ok(r.drag));
+const pass = STREET_MAP || results.every((r) => ok(r.slide) && ok(r.drag));
 if (process.argv.includes("--json")) console.log(JSON.stringify({ vehicles: N, cpu: CPU, budget: BUDGET, results, pass }));
 else {
   console.log(`${N} vehicles, CPU slowed ${CPU}x, budget: app work per frame (script + style + layout) median ≤ ${BUDGET.median} ms, worst run ≤ ${BUDGET.p95} ms`);
+  if (STREET_MAP) console.log("With the OpenStreetMap street map: for reference only, no budget (WebGL is software-rendered here).");
   for (const r of results) {
     console.log(`\n${r.view}: first vehicles on screen over slow 4G in ${(r.firstLoadMs / 1000).toFixed(1)} s; one full redraw ${r.redrawMs} ms`);
     for (const [name, x] of [["slide", r.slide], ["drag", r.drag]]) {
       if (!x) continue;
-      console.log(`  ${name}: work per frame median ${x.workMs.median} ms, worst run ${x.workMs.max} ms ${ok(x) ? "ok" : "OVER BUDGET"}  (frame gap here ${x.frameGapMedianMs} ms, software-rendered)`);
+      console.log(`  ${name}: work per frame median ${x.workMs.median} ms, worst run ${x.workMs.max} ms ${STREET_MAP ? "" : ok(x) ? "ok" : "OVER BUDGET"}  (frame gap here ${x.frameGapMedianMs} ms, software-rendered)`);
     }
   }
-  console.log(pass ? "\nPASS" : "\nFAIL");
+  console.log(STREET_MAP ? "" : pass ? "\nPASS" : "\nFAIL");
 }
 process.exitCode = pass ? 0 : 1;

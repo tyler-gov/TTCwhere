@@ -1,8 +1,12 @@
-// The map: TTC's own route lines as the only basemap, and a canvas of vehicle squares.
+// The map: a street atlas underneath (Google Maps tiles in our style, or TTC's own route lines
+// when there is no Google key), the atlas grid, and a canvas of vehicle squares on top.
 // Leaflet is loaded as a classic script (vendor/leaflet/leaflet.js) before this module.
 import { fill, isStale } from "./age.js";
 import { nearestWithin } from "./geo.js";
 import { TWEEN_MS } from "./store.js";
+import { attachTiles } from "./basemap.js";
+import { OSM_CREDIT_HTML } from "./osm-style.js";
+import { GRID, rowLines, colLines, rowName, colName, railLabels } from "./atlas.js";
 
 const L = globalThis.L;
 
@@ -31,7 +35,7 @@ export function legibleRouteColour(hex, groundHex, inkHex) {
   return contrast < 1.6 ? inkHex : hex;
 }
 
-export function createMap(el, network, { view, store, center, zoom, onVehicleTap, onMapTap }) {
+export function createMap(el, network, { view, store, center, zoom, onVehicleTap, onMapTap, tiles = null, onStreetMapLost }) {
   const map = L.map(el, {
     center: [center.lat, center.lon],
     zoom,
@@ -48,6 +52,7 @@ export function createMap(el, network, { view, store, center, zoom, onVehicleTap
     touchZoom: view !== "wall",
     boxZoom: false,
   });
+  map.createPane("grid").style.zIndex = 340;
   map.createPane("routes").style.zIndex = 350;
   map.createPane("selected").style.zIndex = 380;
   map.createPane("marks").style.zIndex = 600;
@@ -60,9 +65,61 @@ export function createMap(el, network, { view, store, center, zoom, onVehicleTap
   let selectedTag = null;
   let stopMark = null;
   let youMark = null;
+  let street = null; // the street map under everything: Google tiles or OpenStreetMap, when one works
 
+  function setStreet(handle) {
+    street = handle;
+    document.documentElement.classList.toggle("has-street-map", Boolean(handle));
+    drawRoutes();
+    if (selectedTag) selectRoute(selectedTag, { fit: false });
+  }
+  function loseStreet() {
+    if (!street) return;
+    setStreet(null);
+    onStreetMapLost?.();
+  }
+
+  if (tiles) {
+    const google = attachTiles(map, tiles.source, { theme: tiles.theme, session: tiles.session, onFail: loseStreet });
+    setStreet({ kind: "google", ...google });
+  }
+
+  /**
+   * The OpenStreetMap street map, loaded from street-map.js once the page is showing. The route
+   * lines stay until the streets have drawn. Resolves true if it's on, false if not.
+   */
+  async function showOpenStreetMap({ scriptUrl, workerUrl, base }) {
+    if (street) return true;
+    let mod;
+    try {
+      mod = await import(scriptUrl);
+    } catch (err) {
+      console.warn(`Street map off: couldn't load ${scriptUrl.split("/").pop()}`, err);
+      return false;
+    }
+    return new Promise((resolve) => {
+      const credit = document.createElement("div");
+      credit.className = "map-credit osm";
+      credit.innerHTML = `<span class="osm-data">${OSM_CREDIT_HTML}</span>`;
+      const handle = mod.addStreetMap(map, {
+        theme: document.documentElement.dataset.theme,
+        base,
+        workerUrl,
+        onReady: () => {
+          map.getContainer().appendChild(credit);
+          setStreet({ kind: "osm", setTheme: handle.setTheme, remove: () => (handle.remove(), credit.remove()) });
+          resolve(true);
+        },
+        onFail: () => resolve(false),
+      });
+    });
+  }
+
+  /** TTC's route lines as the map, when there are no street tiles. */
   function drawRoutes() {
     routeLayer?.remove();
+    routeLayer = null;
+    if (street) return;
     const colour = css("--hairline");
     routeLayer = L.layerGroup(
       network.routes.map((r) =>
@@ -85,14 +142,12 @@ export function createMap(el, network, { view, store, center, zoom, onVehicleTap
     selectedTag = tag;
     const r = tag && network.routeByTag.get(tag);
     if (!r) return;
-    selected = L.polyline(r.paths.map(pairs), {
-      renderer: selectedRenderer,
-      color: legibleRouteColour(r.color, css("--ground"), css("--ink")),
-      weight: 3,
-      interactive: false,
-      lineCap: "round",
-      lineJoin: "round",
-    }).addTo(map);
+    const lines = r.paths.map(pairs);
+    const line = (color, weight) =>
+      L.polyline(lines, { renderer: selectedRenderer, color, weight, interactive: false, lineCap: "round", lineJoin: "round" });
+    const colour = legibleRouteColour(r.color, css("--ground"), css("--ink"));
+    // On the street map the route gets a paper casing, like a route printed over an atlas page.
+    selected = (street ? L.layerGroup([line(css("--ground"), 8), line(colour, 4)]) : line(colour, 3)).addTo(map);
     if (fit) map.fitBounds(network.bounds(tag), { padding: [24, 24], paddingBottomRight: [0, sheetHeight()] });
   }
 
@@ -113,6 +168,7 @@ export function createMap(el, network, { view, store, center, zoom, onVehicleTap
       fillOpacity: 1,
       interactive: false,
     }).addTo(map);
+    youMark?.bringToFront(); // you are often standing at the stop: keep your dot visible on top
   }
 
   function showYou(pos) {
@@ -127,6 +183,7 @@ export function createMap(el, network, { view, store, center, zoom, onVehicleTap
       L.circleMarker(at, { renderer: markRenderer, radius: 5.5, weight: 2, color: css("--ground"), fillColor: css("--ink"), fillOpacity: 1, interactive: false }),
     ]).addTo(map);
     youMark.getLatLng = () => L.latLng(at);
+    youMark.bringToFront();
   }
 
   const vehicles = new VehicleLayer({ store, view });
@@ -138,7 +195,11 @@ export function createMap(el, network, { view, store, center, zoom, onVehicleTap
     else onMapTap?.(e);
   });
 
-  function refreshTheme() {
+  const grid = new AtlasGrid(map, { renderer: L.canvas({ pane: "grid", padding: 0.3 }), view });
+
+  function refreshTheme(theme = document.documentElement.dataset.theme) {
+    street?.setTheme(theme);
+    grid.draw();
     drawRoutes();
     if (selectedTag) selectRoute(selectedTag, { fit: false });
     showStop(stopMark ? { lat: stopMark.getLatLng().lat, lon: stopMark.getLatLng().lng } : null);
@@ -148,7 +209,56 @@ export function createMap(el, network, { view, store, center, zoom, onVehicleTap
   }
 
   drawRoutes();
-  return { map, vehicles, selectRoute, showStop, showYou, refreshTheme, drawRoutes, sheetHeight };
+  return { map, vehicles, selectRoute, showStop, showYou, refreshTheme, drawRoutes, sheetHeight, hasStreetMap: () => Boolean(street), streetMapKind: () => street?.kind ?? null, showOpenStreetMap };
+}
+
+/**
+ * The atlas grid: thin lines every 2 km, with the row letters and column numbers in rails along
+ * the top and left of the map (always showing the squares in view, wherever the lines fall).
+ */
+class AtlasGrid {
+  constructor(map, { renderer, view }) {
+    this.map = map;
+    this.renderer = renderer;
+    this.view = view;
+    this.rails = document.createElement("div");
+    this.rails.className = "rails";
+    this.rails.setAttribute("aria-hidden", "true");
+    this.rails.innerHTML = `<div class="rail rail-top"></div><div class="rail rail-left"></div><div class="rail-corner"></div>`;
+    map.getContainer().appendChild(this.rails);
+    this.top = this.rails.querySelector(".rail-top");
+    this.left = this.rails.querySelector(".rail-left");
+    this.layer = null;
+    this.onMove = () => this.label();
+    map.on("move zoom resize", this.onMove);
+    this.draw();
+  }
+  draw() {
+    this.layer?.remove();
+    const colour = css("--grid");
+    const weight = this.view === "wall" ? 1 : 0.75;
+    const south = GRID.north - GRID.rows * GRID.dLat;
+    const east = GRID.west + GRID.cols * GRID.dLon;
+    const lines = [
+      ...rowLines().map((lat) => [[lat, GRID.west], [lat, east]]),
+      ...colLines().map((lon) => [[GRID.north, lon], [south, lon]]),
+    ];
+    this.layer = L.polyline(lines, { renderer: this.renderer, color: colour, weight, interactive: false }).addTo(this.map);
+    this.label();
+  }
+  label() {
+    const map = this.map;
+    const size = map.getSize();
+    const xs = colLines().map((lon) => map.latLngToContainerPoint([GRID.north, lon]).x);
+    const ys = rowLines().map((lat) => map.latLngToContainerPoint([lat, GRID.west]).y);
+    const min = this.view === "wall" ? 18 : 22;
+    const html = (labels, axis) =>
+      labels.map((l) => `<span style="${axis}:${l.at.toFixed(1)}px">${l.text}</span>`).join("");
+    const top = html(railLabels(xs, size.x, colName, min), "left");
+    const left = html(railLabels(ys, size.y, rowName, min), "top");
+    if (this.top.innerHTML !== top) this.top.innerHTML = top;
+    if (this.left.innerHTML !== left) this.left.innerHTML = left;
+  }
 }
 
 function pairs(flat) {
@@ -272,7 +382,7 @@ const VehicleLayer = L
         // Close in on the phone, name each vehicle's route beside it, so a rider can tell their
         // 504 from the 510 next to it without tapping.
         if (this.view !== "wall" && this.map.getZoom() >= 15 && list.length <= 150) {
-          ctx.font = `700 11px "Atkinson Mono", ui-monospace, monospace`;
+          ctx.font = `700 11px "Overpass Mono", ui-monospace, monospace`;
           ctx.textBaseline = "middle";
           ctx.lineJoin = "round";
           ctx.lineWidth = 3;

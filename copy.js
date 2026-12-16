@@ -4,6 +4,14 @@ import { ageSeconds } from "./age.js";
 export const copy = {
   appName: "TTC Where",
   attribution: "Data from the TTC. Not an official TTC app.",
+  /** Under the map credit, kept apart from Google's logo. */
+  designCredit: {
+    google: "Street map based on Google Maps, redrawn as a street atlas by our design lead.",
+    osm: "Street map from OpenStreetMap, redrawn as a street atlas by our design lead.",
+    lines: "Map drawn from the TTC's own route lines.",
+  },
+  gridRefLabel: "Map square",
+  gridRefTitle: (ref) => `Map square ${ref}: row ${ref[0]}, column ${ref.slice(1)}. The letters and numbers run along the map's edges.`,
   /** Shown when the bundled stop and route map is over 8 weeks old (src/network.js). */
   oldMap: (date) => `Stop and route map from ${new Intl.DateTimeFormat("en-CA", { month: "long", day: "numeric", year: "numeric" }).format(date)}. Some routes may have changed.`,
   searchPlaceholder: "Find a stop or route",

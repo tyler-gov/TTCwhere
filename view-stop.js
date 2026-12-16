@@ -8,7 +8,9 @@ import { createMap } from "./map.js";
 import { Arrivals, joinRows } from "./predictions.js";
 import { copy, vehicleLine, routeName, destination } from "./copy.js";
 import { fill, isStale } from "./age.js";
-import { followSun } from "./theme.js";
+import { followSun, chosenTheme } from "./theme.js";
+import { loadTileSource, streetMapFiles } from "./basemap.js";
+import { gridRef } from "./atlas.js";
 import { esc, vehicleIcon, estimateIcon, locateIcon, renderKey, renderBanner } from "./ui.js";
 
 const $ = (sel) => document.querySelector(sel);
@@ -39,7 +41,8 @@ async function main() {
   renderHeader();
   followSun({ fadeEl: els.map, onChange: () => m?.refreshTheme() });
 
-  network = await Network.load(STOPS_URL);
+  const [net, tiles] = await Promise.all([Network.load(STOPS_URL), streetTiles("stop")]);
+  network = net;
   if (network.isOld()) $(".attribution").textContent = `${copy.attribution} ${copy.oldMap(network.generatedAt)}`;
   const params = new URLSearchParams(location.search);
   m = createMap(els.map, network, {
@@ -49,7 +52,12 @@ async function main() {
     zoom: HOME.zoom,
     onVehicleTap: openVehicle,
     onMapTap: () => hideResults(),
+    tiles,
+    onStreetMapLost: () => openStreets(),
   });
+  showDesignCredit();
+  watchSheet();
+  openStreets();
   network.loadPaths(ROUTES_URL).then(() => m.drawRoutes(), (err) => console.error(err));
   new VehiclePoller(store).start();
   // Browser tests run against a local fake feed (localhost only) and need to find squares on screen.
@@ -76,6 +84,38 @@ async function main() {
   if (deepStop) openStop(deepStop, { pan: true });
   else if (deepRoute) openRoute(deepRoute.tag);
   else locate();
+}
+
+/** Google street tiles for this view and theme, or null (no key, or Google said no). */
+async function streetTiles(view) {
+  const source = await loadTileSource({ view });
+  if (!source) return null;
+  const theme = chosenTheme();
+  try {
+    return { source, theme, session: await source.session(theme) };
+  } catch (err) {
+    console.warn(err.message);
+    return null;
+  }
+}
+
+/** The OpenStreetMap street map, unless Google's is already on. Loads after the page is showing. */
+async function openStreets() {
+  if (!m.hasStreetMap()) await m.showOpenStreetMap(streetMapFiles());
+  showDesignCredit();
+}
+const showDesignCredit = () => ($(".design-credit").textContent = copy.designCredit[m?.streetMapKind() ?? "lines"]);
+
+/** Keeps the map credit above the sheet when the sheet runs the full width of the screen. */
+function watchSheet() {
+  const set = () => {
+    const r = els.sheet.getBoundingClientRect();
+    const fullWidth = r.left <= 1 && r.right >= innerWidth - 1;
+    document.documentElement.style.setProperty("--sheet-cover", `${fullWidth ? Math.round(innerHeight - r.top) : 0}px`);
+  };
+  new ResizeObserver(set).observe(els.sheet);
+  addEventListener("resize", set);
+  set();
 }
 
 // ---------- Location ----------
@@ -197,7 +237,7 @@ function showResults(q) {
     ? found
         .map((r) =>
           r.type === "stop"
-            ? `<li><button type="button" data-kind="stop" data-id="${esc(r.stop.id)}"><span class="kind">${copy.stopLabel}</span><span>${esc(r.stop.title)}</span><span class="meta">${esc(r.stop.routes.join(", "))}</span></button></li>`
+            ? `<li><button type="button" data-kind="stop" data-id="${esc(r.stop.id)}"><span class="kind">${copy.stopLabel}</span><span class="name">${esc(r.stop.title)}</span><span class="ref">${esc(gridRef(r.stop.lat, r.stop.lon))}</span><span class="meta">${esc(r.stop.routes.join(", "))}</span></button></li>`
             : `<li><button type="button" data-kind="route" data-id="${esc(r.route.tag)}"><span class="kind">${copy.routeLabel}</span><span>${esc(r.route.name)}</span></button></li>`,
         )
         .join("")
@@ -233,7 +273,9 @@ function renderHeader() {
             )
             .join("")}</ul>`
         : "";
-    b.innerHTML = `<h1 class="stop-name">${esc(s.stop.title)}</h1><p class="stop-meta">${esc(meta)}</p>${others}<div class="live"></div>`;
+    const ref = gridRef(s.stop.lat, s.stop.lon);
+    const refHtml = ref ? `<span class="ref" title="${esc(copy.gridRefTitle(ref))}"><span class="visually-hidden">${esc(copy.gridRefLabel)} </span>${esc(ref)}</span>` : "";
+    b.innerHTML = `<div class="stop-head"><h1 class="stop-name">${esc(s.stop.title)}</h1>${refHtml}</div><p class="stop-meta">${esc(meta)}</p>${others}<div class="live"></div>`;
     b.querySelectorAll("[data-stop]").forEach((btn) =>
       btn.addEventListener("click", () => openStop(network.stopById.get(btn.dataset.stop), { pan: true })),
     );

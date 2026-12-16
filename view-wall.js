@@ -7,7 +7,8 @@ import { Network } from "./network.js";
 import { createMap } from "./map.js";
 import { copy } from "./copy.js";
 import { ageSeconds } from "./age.js";
-import { followSun } from "./theme.js";
+import { followSun, chosenTheme } from "./theme.js";
+import { loadTileSource, streetMapFiles } from "./basemap.js";
 import { renderKey, renderBanner } from "./ui.js";
 
 const $ = (sel) => document.querySelector(sel);
@@ -22,19 +23,26 @@ const els = {
 const store = new Store();
 const clockFmt = new Intl.DateTimeFormat("en-CA", { hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZone: "America/Toronto" });
 const started = Date.now();
+let m; // the map, once the stop list has loaded
 
 async function main() {
   renderKey($(".key"));
   $(".attribution").textContent = copy.attribution;
   $(".concept").textContent = copy.legendNote;
-  let m;
   followSun({ fadeEl: els.map, onChange: () => m?.refreshTheme() });
   tick();
 
-  const network = await Network.load(STOPS_URL);
+  const [network, tiles] = await Promise.all([Network.load(STOPS_URL), streetTiles()]);
   if (network.isOld()) $(".attribution").textContent = `${copy.attribution} ${copy.oldMap(network.generatedAt)}`;
-  m = createMap(els.map, network, { view: "wall", store, center: CITY, zoom: CITY.zoom });
+  m = createMap(els.map, network, {
+    view: "wall", store, center: CITY, zoom: CITY.zoom, tiles,
+    onStreetMapLost: () => openStreets(),
+  });
+  tilt = m.hasStreetMap() ? 0 : TILT_DEG;
+  document.body.classList.toggle("tilted", tilt !== 0);
+  showDesignCredit();
   fitCity(m.map, network);
+  if (!tilt) openStreets(); // a turned map can't carry street names
   if (feedBase() !== FEED_BASE) globalThis.__ttc = { store, map: m.map, vehicles: m.vehicles }; // test seam, local feed only
   addEventListener("resize", () => fitCity(m.map, network));
   network.loadPaths(ROUTES_URL).then(() => m.drawRoutes(), (err) => console.error(err));
@@ -48,21 +56,41 @@ async function main() {
   keepAwake();
 }
 
-// "Toronto north": the street grid runs about 17° west of true north. Turning the wall map
-// to match lays the city along the screen's long side and squares up with the streets.
-// ?north=true shows true north instead.
-const TILT_DEG = new URLSearchParams(location.search).get("north") === "true" ? 0 : 17;
+// The wall is north-up, like an atlas page, so its grid letters and numbers line up with the
+// edges. ?tilt=true turns the route-line map to "Toronto north" instead (the street grid runs
+// about 17° west of true north); the street map can't turn, because its street names would.
+const TILT_DEG = new URLSearchParams(location.search).get("tilt") === "true" ? 17 : 0;
+let tilt = TILT_DEG;
+
+/** The OpenStreetMap street map, unless Google's is already on. Loads after the map is showing. */
+async function openStreets() {
+  if (!m.hasStreetMap()) await m.showOpenStreetMap(streetMapFiles());
+  showDesignCredit();
+}
+const showDesignCredit = () => ($(".design-credit").textContent = copy.designCredit[m?.streetMapKind() ?? "lines"]);
+
+async function streetTiles() {
+  const source = await loadTileSource({ view: "wall" });
+  if (!source) return null;
+  const theme = chosenTheme();
+  try {
+    return { source, theme, session: await source.session(theme) };
+  } catch (err) {
+    console.warn(err.message);
+    return null;
+  }
+}
 
 function fitCity(map, network) {
   const el = els.map;
-  const W = innerWidth, H = el.parentElement.clientHeight - ribbonHeight();
-  const t = (TILT_DEG * Math.PI) / 180;
+  const W = innerWidth, H = el.parentElement.clientHeight;
+  const t = (tilt * Math.PI) / 180;
   // The rotated map must cover the whole visible area.
   const w = Math.ceil(W * Math.cos(t) + H * Math.sin(t));
   const h = Math.ceil(W * Math.sin(t) + H * Math.cos(t));
   Object.assign(el.style, {
     width: `${w}px`, height: `${h}px`, left: `${(W - w) / 2}px`, top: `${(H - h) / 2}px`,
-    right: "auto", bottom: "auto", transform: `rotate(${TILT_DEG}deg)`,
+    right: "auto", bottom: "auto", transform: tilt ? `rotate(${tilt}deg)` : "none",
   });
   map.invalidateSize({ pan: false });
   // Fit the middle 98% of stops (outliers may fall off the edge), measured in the rotated frame.
@@ -80,10 +108,6 @@ function fitCity(map, network) {
   const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
   const centre = map.unproject([cx * Math.cos(t) + cy * Math.sin(t), -cx * Math.sin(t) + cy * Math.cos(t)], z0);
   map.setView(centre, Math.round(zoom * 4) / 4, { animate: false });
-}
-
-function ribbonHeight() {
-  return document.querySelector(".ribbon")?.offsetHeight ?? 0;
 }
 
 function tick() {

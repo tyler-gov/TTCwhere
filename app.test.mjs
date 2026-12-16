@@ -20,7 +20,7 @@ after(async () => {
   await twin?.close();
 });
 beforeEach(async () => {
-  twin.set({ mode: "ok", relayAgeS: 0 });
+  twin.set({ mode: "ok", relayAgeS: 0, tiles: "off", google: { sessions: [], tiles: 0, viewports: 0 }, osm: "ok", osmHits: { tilejson: 0, tiles: 0 } });
   const ctx = await browser.newContext({ viewport: { width: 390, height: 844 } });
   page = await ctx.newPage();
 });
@@ -29,7 +29,7 @@ afterEach(async () => {
 });
 
 const open = (path = "index.html", extra = "") =>
-  page.goto(`${twin.base}/${path}?feed=${encodeURIComponent(twin.feed)}&theme=day${extra}`);
+  page.goto(`${twin.base}/${path}?feed=${encodeURIComponent(twin.feed)}&tiles=${encodeURIComponent(twin.base)}&osm=${encodeURIComponent(`${twin.base}/osm`)}&theme=day${extra}`);
 const sheetText = () => page.locator(".sheet-body").innerText();
 const bannerText = async () => ((await page.locator(".banner").isHidden()) ? "" : page.locator(".banner").innerText());
 
@@ -117,6 +117,86 @@ test("wall: counts what is on the road, with the clock and attribution", async (
   assert.match(ribbon, /\d\d:\d\d/);
   assert.match(ribbon, /Most checked in within \d+ s/);
   assert.match(ribbon, /Data from the TTC\. Not an official TTC app\./);
+});
+
+test("street map: with a key, Google tiles in the atlas style, credited with Google's logo and data line", async () => {
+  twin.set({ tiles: "ok" });
+  await open("index.html", `&stop=${STOP.id}`);
+  await page.locator(".map-credit .gm-data", { hasText: "Map data ©2026 Google" }).waitFor({ timeout: 10_000 });
+  await page.getByRole("img", { name: "Google Maps", exact: true }).waitFor();
+  const g = twin.state.google;
+  assert.equal(g.sessions.length, 1);
+  assert.equal(g.sessions[0].language, "en-CA");
+  assert.ok(g.sessions[0].styles.some((r) => r.featureType === "road.arterial"));
+  await page.locator(".street-tiles img").first().waitFor();
+  assert.match(await page.locator(".street-tiles img").first().getAttribute("src"), /\/v1\/2dtiles\/\d+\/\d+\/\d+\?session=test-session-1&key=/);
+  assert.ok(g.tiles > 0 && g.viewports > 0);
+  assert.match(await page.locator(".design-credit").innerText(), /based on Google Maps/);
+  // Google takes the place of OpenStreetMap: the OSM map is never loaded.
+  assert.equal(twin.state.osmHits.tilejson, 0);
+  assert.equal(await page.locator(".street-map").count(), 0);
+  // The credit sits above the sheet, clear of it.
+  const credit = await page.locator(".map-credit").boundingBox();
+  const sheet = await page.locator(".sheet").boundingBox();
+  assert.ok(credit.y + credit.height <= sheet.y + 1, `credit bottom ${credit.y + credit.height} vs sheet top ${sheet.y}`);
+});
+
+test("street map: with no key, the OpenStreetMap atlas, credited to OpenFreeMap, OpenMapTiles and OpenStreetMap", async () => {
+  await open("index.html", `&stop=${STOP.id}`);
+  await page.locator(".map-credit.osm").waitFor({ timeout: 15_000 });
+  const links = await page.locator(".map-credit.osm a").evaluateAll((as) => as.map((a) => [a.textContent, a.href]));
+  assert.deepEqual(links.map(([t]) => t), ["OpenFreeMap", "© OpenMapTiles", "OpenStreetMap"]);
+  assert.ok(links.every(([, href]) => href.startsWith("https://")));
+  assert.match(await page.locator(".map-credit.osm").innerText(), /OpenFreeMap © OpenMapTiles Data from OpenStreetMap/);
+  assert.match(await page.locator(".design-credit").innerText(), /Street map from OpenStreetMap/);
+  await page.locator("canvas.street-map").waitFor();
+  assert.ok(twin.state.osmHits.tilejson >= 1 && twin.state.osmHits.tiles > 0, JSON.stringify(twin.state.osmHits));
+  // The street map stands in for the route lines; no Google request is made.
+  assert.ok(await page.evaluate(() => document.documentElement.classList.contains("has-street-map")));
+  assert.equal(twin.state.google.sessions.length, 0);
+  assert.equal(await page.locator(".load-error").count(), 0);
+  const credit = await page.locator(".map-credit.osm").boundingBox();
+  const sheet = await page.locator(".sheet").boundingBox();
+  assert.ok(credit.y + credit.height <= sheet.y + 1, `credit bottom ${credit.y + credit.height} vs sheet top ${sheet.y}`);
+});
+
+test("street map: a key Google refuses, or Google tiles that all fail, fall back to OpenStreetMap", async () => {
+  for (const tiles of ["refuse", "broken"]) {
+    twin.set({ tiles, google: { sessions: [], tiles: 0, viewports: 0 } });
+    await open("index.html", `&stop=${STOP.id}`);
+    await page.locator(".design-credit", { hasText: "OpenStreetMap" }).waitFor({ timeout: 15_000 });
+    await page.locator(".map-credit.osm").waitFor();
+    assert.equal(await page.locator(".gm-logo").count(), 0, tiles);
+    assert.equal(await page.locator(".street-tiles").count(), 0, tiles);
+    assert.equal(await page.locator(".load-error").count(), 0, tiles);
+  }
+  // A broken tile set gets one fresh session before it is given up.
+  assert.equal(twin.state.google.sessions.length, 2);
+});
+
+test("street map: with OpenStreetMap unreachable or its script missing, the route-line map, with no error box", async () => {
+  for (const osm of ["off", "noscript"]) {
+    twin.set({ osm });
+    const gaveUp = page.waitForEvent("console", { predicate: (msg) => /^Street map off/.test(msg.text()), timeout: 15_000 });
+    await open("index.html", `&stop=${STOP.id}`);
+    await gaveUp;
+    await page.locator(".row.live").first().waitFor({ timeout: 10_000 });
+    assert.match(await page.locator(".design-credit").innerText(), /TTC's own route lines/, osm);
+    assert.equal(await page.locator(".map-credit").count(), 0, osm);
+    assert.equal(await page.locator(".street-map").count(), 0, osm);
+    assert.equal(await page.locator(".load-error").count(), 0, osm);
+  }
+});
+
+test("atlas: the stop's map square is shown, matching the rails, and search reads like an atlas index", async () => {
+  await open("index.html", `&stop=${STOP.id}`);
+  await page.locator(".stop-head .ref", { hasText: "L10" }).waitFor({ timeout: 10_000 });
+  assert.match(await page.locator(".rail-top").innerText(), /\b10\b/);
+  assert.match(await page.locator(".rail-left").innerText(), /\bL\b/);
+  await page.locator("#q").fill("King St West at Spadina");
+  const first = page.locator(".results button[data-kind=stop]").first();
+  await first.waitFor();
+  assert.match(await first.innerText(), /King St West at Spadina Ave\s+L10/);
 });
 
 test("live smoke: the real TTC feed draws vehicles within 5 s", { skip: process.env.SKIP_LIVE === "1" }, async () => {

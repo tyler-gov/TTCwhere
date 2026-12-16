@@ -23,6 +23,7 @@ export class Store {
     this.lastTime = null; // batch time of the newest accepted response
     this.freshestAt = null; // local time of the newest position in it
     this.batchAt = null; // local time that batch was published (receive − smallest secs)
+    this.lastShare = 1; // share of on-map vehicles the last batch moved on to a newer report
     this.lastAcceptedAt = null; // local time the newest accepted response arrived
     this.failures = 0;
     this.stalled = false;
@@ -70,6 +71,7 @@ export class Store {
     this.lastAcceptedAt = now;
     this.failures = 0;
 
+    let known = 0, newer = 0; // vehicles already on the map, and those with a newer report now
     for (const raw of data.vehicles) {
       const reportedAt = generatedAt - raw.secs * 1000;
       const quietFor = freshest - reportedAt; // how far it trails the rest of the fleet
@@ -81,6 +83,8 @@ export class Store {
         this.vehicles.set(v.id, { ...v, fromLat: v.lat, fromLon: v.lon, movedAt: -Infinity });
         continue;
       }
+      known += 1;
+      if (reportedAt > prev.reportedAt + 2000) newer += 1;
       // Never step back to an older report (allow 1 s of receive-time jitter).
       if (reportedAt < prev.reportedAt - 1000) continue;
       const moved = v.lat !== prev.lat || v.lon !== prev.lon;
@@ -95,6 +99,9 @@ export class Store {
       Object.assign(prev, v, { fromLat: curLat, fromLon: curLon, movedAt: now });
     }
 
+    // Share of on-map vehicles this batch moved on to a newer report: low means the feed is
+    // still publishing the rest of this round (see SPLIT_SHARE in config.js).
+    this.lastShare = known ? newer / known : 1;
     if (this.stalled && this.feedLag(now) < CLEAR_LAG_MS) this.stalled = false;
     this.tick(now, { quiet: true });
     this.emit();

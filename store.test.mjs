@@ -179,3 +179,14 @@ test("typical age is the median of drawn vehicles", () => {
   s.ingest(batch(1000, [veh("a", 1), veh("b", 5), veh("c", 60)]), { now: T0 });
   assert.equal(s.typicalAge(T0), 5_000);
 });
+
+test("lastShare: the share of on-map vehicles a batch moved on to a newer report", () => {
+  // The feed publishes a round in pieces; an early piece updates only some vehicles.
+  const s = new Store();
+  s.ingest(batch(1000, [veh("a", 5), veh("b", 5), veh("c", 5), veh("d", 5)]), { now: T0 });
+  assert.equal(s.lastShare, 1); // nothing on the map yet to compare
+  s.ingest(batch(31_000, [veh("a", 1, 43.66), veh("b", 35), veh("c", 35), veh("d", 35)]), { now: T0 + 30_000 });
+  assert.equal(s.lastShare, 0.25);
+  s.ingest(batch(31_800, [veh("a", 2, 43.66), veh("b", 1, 43.66), veh("c", 1, 43.66), veh("d", 36)]), { now: T0 + 31_000 });
+  assert.equal(s.lastShare, 0.5);
+});
